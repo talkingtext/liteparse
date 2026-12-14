@@ -22,6 +22,11 @@ const FIG_MAX_FRACTION: f32 = 0.95;
 /// both axes.
 const FIG_CLUSTER_GAP_PT: f32 = 10.0;
 const FIG_GRID_CELL_PT: f32 = 64.0;
+/// A grid cell holding more primitives than this is a dense plot (scatter
+/// points, hatching, a chart's marks): its primitives are one figure, so they
+/// are unioned directly instead of compared pairwise, which is quadratic in
+/// the cell's size (a statistics book's pages took minutes).
+const FIG_DENSE_CELL: usize = 128;
 /// Drop horizontal-rule-like strokes (long thin horizontal) before clustering
 /// so a section divider doesn't become a degenerate "figure".
 const HR_MIN_WIDTH_FRACTION: f32 = 0.3;
@@ -219,6 +224,13 @@ fn cluster_bboxes_spatial(bboxes: &[Rect], page_width: f32, page_height: f32) ->
     }
 
     for cell in cells {
+        if cell.len() > FIG_DENSE_CELL {
+            let first = cell[0];
+            for &j in &cell[1..] {
+                uf_union(&mut parent, first, j);
+            }
+            continue;
+        }
         for first in 0..cell.len() {
             let i = cell[first];
             for &j in &cell[first + 1..] {
@@ -500,6 +512,23 @@ mod tests {
             component_partition(cluster_bboxes_spatial(&bboxes, 612.0, 792.0)),
             vec![vec![0, 1], vec![2], vec![3]]
         );
+    }
+
+    #[test]
+    fn dense_plot_is_one_figure_and_fast() {
+        // 200,000 scatter marks in one chart (a statistics book had pages like
+        // this: the pairwise clustering took minutes).
+        let mut rng = 1u64;
+        let mut next = || {
+            rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((rng >> 33) as f32) / (u32::MAX >> 1) as f32
+        };
+        let graphics: Vec<GraphicPrimitive> =
+            (0..200_000).map(|_| rect(100.0 + next() * 200.0, 300.0 + next() * 150.0, 3.0, 3.0)).collect();
+        let t = std::time::Instant::now();
+        let figs = detect_figure_rects(&graphics, &[], 612.0, 792.0);
+        assert!(t.elapsed().as_secs_f32() < 2.0, "took {:?}", t.elapsed());
+        assert_eq!(figs.len(), 1);
     }
 
     #[test]
