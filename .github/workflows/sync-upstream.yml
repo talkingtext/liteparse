@@ -61,7 +61,10 @@ jobs:
 
       - name: Test
         if: steps.rebase.outputs.changed == 'true'
-        run: cargo test -p liteparse --lib --release
+        # Tests that need LibreOffice (office conversion) skip themselves.
+        env:
+          SKIP_INTEGRATION_TESTS: "yes"
+        run: cargo test -p liteparse --lib --test toc_outline --release
 
       - name: Push
         if: steps.rebase.outputs.changed == 'true'
