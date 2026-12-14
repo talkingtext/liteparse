@@ -184,6 +184,17 @@ pub struct PdfLink {
     pub uri: String,
 }
 
+/// A link annotation that goes to a place in this document (a GoTo action or
+/// a /Dest), with its clickable rectangle in viewport space. (talkingtext fork)
+#[derive(Debug, Clone)]
+pub struct PdfInternalLink {
+    pub rect: RectF,
+    /// Zero-based page index of the destination.
+    pub page_index: i32,
+    /// Destination y in PDF user space, when the destination has one.
+    pub y: Option<f32>,
+}
+
 /// One PDF annotation with geometry normalized to viewport space (top-left
 /// origin, 72 DPI). String fields mirror the standard annotation dictionary:
 /// `None` when the key is absent, `Some("")` when it is present but empty, so
@@ -994,6 +1005,41 @@ impl<'doc, 'lib: 'doc> Page<'doc, 'lib> {
                 rect: self.bounds_to_viewport(view_box, &page_bounds),
                 uri,
             });
+        }
+        out
+    }
+
+    /// Enumerate link annotations that point inside the document (a /Dest, or
+    /// a GoTo action), as [`PdfInternalLink`]s. URI links are skipped: see
+    /// [`Page::links`]. (talkingtext fork)
+    pub fn internal_links(&self, view_box: &RectF) -> Vec<PdfInternalLink> {
+        let mut out = Vec::new();
+        let mut start_pos: std::os::raw::c_int = 0;
+        let mut link_annot: pdfium_sys::FPDF_LINK = std::ptr::null_mut();
+        loop {
+            let ok = unsafe { ffi!(FPDFLink_Enumerate(self.handle, &mut start_pos, &mut link_annot)) };
+            if ok == 0 {
+                break;
+            }
+            if link_annot.is_null() {
+                continue;
+            }
+            let mut dest = unsafe { ffi!(FPDFLink_GetDest(self.doc_handle, link_annot)) };
+            if dest.is_null() {
+                let action = unsafe { ffi!(FPDFLink_GetAction(link_annot)) };
+                if !action.is_null() {
+                    dest = unsafe { ffi!(FPDFAction_GetDest(self.doc_handle, action)) };
+                }
+            }
+            let (Some(page_index), y) = crate::document::dest_location(self.doc_handle, dest) else {
+                continue;
+            };
+            let mut rect = pdfium_sys::FS_RECTF { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 };
+            if unsafe { ffi!(FPDFLink_GetAnnotRect(link_annot, &mut rect)) } == 0 {
+                continue;
+            }
+            let page_bounds = RectF { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
+            out.push(PdfInternalLink { rect: self.bounds_to_viewport(view_box, &page_bounds), page_index, y });
         }
         out
     }

@@ -480,6 +480,7 @@ pub struct PdfiumBindings {
     pub FPDFLink_Enumerate:
         unsafe extern "C" fn(FPDF_PAGE, *mut std::os::raw::c_int, *mut FPDF_LINK) -> FPDF_BOOL,
     pub FPDFLink_GetAction: unsafe extern "C" fn(FPDF_LINK) -> FPDF_ACTION,
+    pub FPDFLink_GetDest: unsafe extern "C" fn(FPDF_DOCUMENT, FPDF_LINK) -> FPDF_DEST,
     pub FPDFLink_GetAnnotRect: unsafe extern "C" fn(FPDF_LINK, *mut FS_RECTF) -> FPDF_BOOL,
     pub FPDFLink_CountQuadPoints: unsafe extern "C" fn(FPDF_LINK) -> std::os::raw::c_int,
     pub FPDFLink_GetQuadPoints:
@@ -800,6 +801,7 @@ impl PdfiumBindings {
             FPDFAction_GetURIPath: load_fn!(lib, "FPDFAction_GetURIPath"),
             FPDFLink_Enumerate: load_fn!(lib, "FPDFLink_Enumerate"),
             FPDFLink_GetAction: load_fn!(lib, "FPDFLink_GetAction"),
+            FPDFLink_GetDest: load_fn!(lib, "FPDFLink_GetDest"),
             FPDFLink_GetAnnotRect: load_fn!(lib, "FPDFLink_GetAnnotRect"),
             FPDFLink_CountQuadPoints: load_fn!(lib, "FPDFLink_CountQuadPoints"),
             FPDFLink_GetQuadPoints: load_fn!(lib, "FPDFLink_GetQuadPoints"),

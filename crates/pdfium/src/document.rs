@@ -697,6 +697,14 @@ fn resolve_dest(
             dest = unsafe { ffi!(FPDFAction_GetDest(doc, action)) };
         }
     }
+    dest_location(doc, dest)
+}
+
+/// A destination's page index and y (PDF user space), each when it has one.
+pub(crate) fn dest_location(
+    doc: pdfium_sys::FPDF_DOCUMENT,
+    dest: pdfium_sys::FPDF_DEST,
+) -> (Option<i32>, Option<f32>) {
     if dest.is_null() {
         return (None, None);
     }
