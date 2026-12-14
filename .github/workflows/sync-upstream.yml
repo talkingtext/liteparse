@@ -1,0 +1,80 @@
+# Keeps this fork in step with run-llama/liteparse (talkingtext fork).
+#
+# - `main` mirrors upstream main exactly (fast-forward only).
+# - `talkingtext` (the default branch) is upstream main plus our patches:
+#   rebased onto the new main, tested, then pushed.
+# - If the rebase conflicts or the tests fail, nothing is pushed for
+#   `talkingtext` and an issue is opened (one at a time).
+#
+# Needs a SYNC_TOKEN secret: a fine-grained token on this repo with
+# Contents, Workflows and Issues read/write (upstream changes to its own
+# workflow files can only be pushed with the Workflows permission).
+name: sync upstream
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: talkingtext
+          fetch-depth: 0
+          token: ${{ secrets.SYNC_TOKEN }}
+          persist-credentials: true
+
+      - name: Fetch upstream
+        run: |
+          git remote add upstream https://github.com/run-llama/liteparse.git
+          git fetch --no-tags upstream main
+          git config user.name "talkingtext-sync"
+          git config user.email "sync@users.noreply.github.com"
+
+      - name: Fast-forward main
+        run: |
+          git push origin upstream/main:refs/heads/main
+
+      - name: Rebase our patches
+        id: rebase
+        run: |
+          if git merge-base --is-ancestor upstream/main HEAD; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git rebase upstream/main
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.rebase.outputs.changed == 'true'
+
+      - name: Test
+        if: steps.rebase.outputs.changed == 'true'
+        run: cargo test -p liteparse --lib --release
+
+      - name: Push
+        if: steps.rebase.outputs.changed == 'true'
+        run: git push --force-with-lease origin HEAD:talkingtext
+
+      - name: Report a failed sync
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.SYNC_TOKEN }}
+        run: |
+          if [ -z "$(gh issue list --label sync-failed --state open --json number --jq '.[].number')" ]; then
+            gh label create sync-failed --color B60205 --force
+            gh issue create --label sync-failed \
+              --title "Upstream sync failed" \
+              --body "The daily rebase of \`talkingtext\` onto run-llama/liteparse main failed (conflict or tests): ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}. Rebase locally, run the corpus regression (talkingtext-rag bench/regress.py), and push."
+          fi
