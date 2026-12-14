@@ -122,6 +122,59 @@ pub fn outline(document: &Document) -> Vec<OutlineTarget> {
     extract::extract_outline(document)
 }
 
+/// An outline built from the document's printed table of contents, for a
+/// PDF without bookmarks: entries located in the body by title (or by their
+/// printed page numbers), in the shape `outline` returns. Empty when no TOC
+/// is found or too few of its entries are located. (talkingtext fork)
+///
+/// `links`: the document's internal links on its first pages
+/// ([`internal_links`]); a TOC entry under one goes exactly where it points.
+pub fn outline_from_toc(pages: &[ParsedPage], links: &[InternalLink]) -> Vec<OutlineTarget> {
+    crate::markdown_layout::outline_from_toc(pages, links)
+}
+
+/// A link that goes to a place in the document, on page `page_number`
+/// (1-based), its rectangle in viewport space. (talkingtext fork)
+#[derive(Debug, Clone, PartialEq)]
+pub struct InternalLink {
+    pub page_number: usize,
+    pub rect: Rect,
+    /// Zero-based page index of the destination.
+    pub dest_page_index: i32,
+    /// Destination y in PDF user space, when it has one.
+    pub dest_y_pdf: Option<f32>,
+}
+
+/// Internal links (GoTo / named destinations) on the document's first
+/// `max_pages` pages: where a hyperlinked table of contents points.
+pub fn internal_links(document: &Document, max_pages: usize) -> Vec<InternalLink> {
+    let mut out = Vec::new();
+    let n = (document.page_count().max(0) as usize).min(max_pages);
+    for i in 0..n {
+        let Ok(page) = document.page(i as i32) else { continue };
+        let view_box = page.view_box().unwrap_or(pdfium::RectF {
+            left: 0.0,
+            top: page.height(),
+            right: page.width(),
+            bottom: 0.0,
+        });
+        for l in page.internal_links(&view_box) {
+            out.push(InternalLink {
+                page_number: i + 1,
+                rect: Rect {
+                    x: l.rect.left.min(l.rect.right),
+                    y: l.rect.top.min(l.rect.bottom),
+                    width: (l.rect.right - l.rect.left).abs(),
+                    height: (l.rect.bottom - l.rect.top).abs(),
+                },
+                dest_page_index: l.page_index,
+                dest_y_pdf: l.y,
+            });
+        }
+    }
+    out
+}
+
 /// Raw XFA packets from the document's `/XFA` array. Empty for a non-XFA
 /// document.
 pub fn xfa_packets(document: &Document) -> Vec<XfaPacket> {

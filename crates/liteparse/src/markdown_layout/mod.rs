@@ -19,6 +19,7 @@ mod paragraphs;
 mod repetition;
 mod table_fix;
 mod tables;
+mod toc_outline;
 
 pub use blocks::{
     Block, Cell, PositionedBlock, SpanCell, rejoin_paragraphs_around_figures, render_blocks,
@@ -44,3 +45,11 @@ pub(crate) mod test_helpers;
 
 #[cfg(test)]
 mod wrapped_outline_tests;
+
+/// An outline from the printed table of contents (talkingtext fork): see `toc_outline`.
+pub(crate) fn outline_from_toc(
+    pages: &[crate::types::ParsedPage],
+    links: &[crate::stages::InternalLink],
+) -> Vec<crate::types::OutlineTarget> {
+    toc_outline::outline_from_toc(pages, links)
+}
