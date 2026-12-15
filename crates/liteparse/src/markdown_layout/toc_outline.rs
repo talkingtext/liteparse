@@ -199,14 +199,6 @@ fn parse_entry(text: &str) -> Option<Entry> {
     })
 }
 
-/// A page most of whose lines are TOC entries (at least 4): the TOC, or a
-/// continuation of it, never the body an entry should be placed in.
-fn toc_like(page: &ParsedPage) -> bool {
-    let lines = page.projected_lines.iter().filter(|l| !l.text.trim().is_empty()).count();
-    let entries: usize = page.projected_lines.iter().map(|l| split_run_together(&l.text).iter().filter(|p| parse_entry(p).is_some()).count()).sum();
-    entries >= 4 && entries * 2 >= lines
-}
-
 /// The TOC's pages (0-based indexes) and entries, or `None`. An entry under an
 /// internal link on its TOC page takes the link's destination; a line holding
 /// several entries (run together) takes its links left to right.
@@ -245,9 +237,20 @@ fn find_toc(pages: &[ParsedPage], links: &[InternalLink]) -> Option<(usize, usiz
             }
             found.extend(line_entries);
         }
-        // The TOC runs while its pages are TOC-like, across a single page that is not.
-        if i > start && !toc_like(page) {
-            if pages.get(i + 1).is_some_and(toc_like) {
+        // The TOC runs while its pages continue it (at least 2 entries, mostly
+        // new ones: a chapter's opening page lists entries the TOC already has),
+        // across a single page that does not.
+        let seen: std::collections::HashSet<&str> = entries.iter().map(|e: &Entry| e.key.as_str()).collect();
+        let continues = |_: &ParsedPage, found: &[Entry]| {
+            let new = found.iter().filter(|e| !seen.contains(e.key.as_str())).count();
+            found.len() >= 2 && new * 2 > found.len()
+        };
+        if i > start && !continues(page, &found) {
+            let next_continues = pages.get(i + 1).is_some_and(|n| {
+                let f: Vec<Entry> = n.projected_lines.iter().flat_map(|l| split_run_together(&l.text)).filter_map(|t| parse_entry(&t)).collect();
+                continues(n, &f)
+            });
+            if next_continues {
                 continue;
             }
             break;
@@ -263,11 +266,12 @@ pub(crate) fn outline_from_toc(pages: &[ParsedPage], links: &[InternalLink]) -> 
     let Some((_, toc_end, entries)) = find_toc(pages, links) else {
         return Vec::new();
     };
-    // Normalized lines of each page after the TOC, computed once; none on
-    // TOC-like pages (a match there is the TOC itself, not the entry's page).
+    // Normalized lines of each page, computed once. The search starts after the
+    // TOC region (continuations included); pages after it that list contents
+    // (a chapter's or part's opening page) are where entries start, so they count.
     let body: Vec<Vec<(String, f32)>> = pages
         .iter()
-        .map(|p| if toc_like(p) { Vec::new() } else { p.projected_lines.iter().map(|l| (norm(&l.text), l.bbox.y)).collect() })
+        .map(|p| p.projected_lines.iter().map(|l| (norm(&l.text), l.bbox.y)).collect())
         .collect();
     let matches = |line: &str, e: &Entry| {
         let k = if line.len() >= e.key.len() { &e.key } else { &e.key_bare };
@@ -430,6 +434,22 @@ mod tests {
         assert_eq!(got.len(), 8);
         assert!(got.iter().all(|(_, p)| *p >= 4), "{got:?}");
         assert_eq!(got[4], ("2: Beta", 8));
+    }
+
+    #[test]
+    fn a_chapter_opener_after_the_toc_is_not_a_continuation() {
+        // Chapter 1 opens right after the TOC with a list of its sections (entries the TOC has).
+        let mut pages = vec![
+            page(1, &["Contents", "1: Alpha", "1.1: One", "1.2: Two", "2: Beta", "2.1: Three", "2.2: Four"]),
+            page(2, &["1: Alpha", "1.1: One", "1.2: Two"]),
+        ];
+        for t in ["1.1: One", "1.2: Two", "2: Beta", "2.1: Three", "2.2: Four"] {
+            let n = pages.len() + 1;
+            pages.push(page(n, &[t, "body text"]));
+        }
+        let o = outline_from_toc(&pages, &[]);
+        assert_eq!(o.first().map(|t| (t.title.as_str(), t.page_index)), Some(("1: Alpha", 1)));
+        assert_eq!(o.iter().find(|t| t.title == "2: Beta").map(|t| t.page_index), Some(4));
     }
 
     #[test]
