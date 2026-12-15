@@ -199,6 +199,14 @@ fn parse_entry(text: &str) -> Option<Entry> {
     })
 }
 
+/// A page most of whose lines are TOC entries (at least 4): the TOC, or a
+/// continuation of it, never the body an entry should be placed in.
+fn toc_like(page: &ParsedPage) -> bool {
+    let lines = page.projected_lines.iter().filter(|l| !l.text.trim().is_empty()).count();
+    let entries: usize = page.projected_lines.iter().map(|l| split_run_together(&l.text).iter().filter(|p| parse_entry(p).is_some()).count()).sum();
+    entries >= 4 && entries * 2 >= lines
+}
+
 /// The TOC's pages (0-based indexes) and entries, or `None`. An entry under an
 /// internal link on its TOC page takes the link's destination; a line holding
 /// several entries (run together) takes its links left to right.
@@ -237,8 +245,11 @@ fn find_toc(pages: &[ParsedPage], links: &[InternalLink]) -> Option<(usize, usiz
             }
             found.extend(line_entries);
         }
-        // The TOC ends at the first page after its start without entries.
-        if found.len() < 2 && i > start {
+        // The TOC runs while its pages are TOC-like, across a single page that is not.
+        if i > start && !toc_like(page) {
+            if pages.get(i + 1).is_some_and(toc_like) {
+                continue;
+            }
             break;
         }
         entries.extend(found);
@@ -252,10 +263,11 @@ pub(crate) fn outline_from_toc(pages: &[ParsedPage], links: &[InternalLink]) -> 
     let Some((_, toc_end, entries)) = find_toc(pages, links) else {
         return Vec::new();
     };
-    // Normalized lines of each page after the TOC, computed once.
+    // Normalized lines of each page after the TOC, computed once; none on
+    // TOC-like pages (a match there is the TOC itself, not the entry's page).
     let body: Vec<Vec<(String, f32)>> = pages
         .iter()
-        .map(|p| p.projected_lines.iter().map(|l| (norm(&l.text), l.bbox.y)).collect())
+        .map(|p| if toc_like(p) { Vec::new() } else { p.projected_lines.iter().map(|l| (norm(&l.text), l.bbox.y)).collect() })
         .collect();
     let matches = |line: &str, e: &Entry| {
         let k = if line.len() >= e.key.len() { &e.key } else { &e.key_bare };
@@ -399,6 +411,25 @@ mod tests {
         let o = outline_from_toc(&pages, &links);
         let got: Vec<(&str, i32, Option<f32>)> = o.iter().map(|t| (t.title.as_str(), t.page_index, t.y_pdf)).collect();
         assert_eq!(got, vec![("1 Alpha", 1, Some(700.0)), ("2 Beta", 2, Some(700.0)), ("3 Gamma", 3, Some(700.0))]);
+    }
+
+    #[test]
+    fn a_toc_continuation_page_is_not_the_body() {
+        // TOC on pages 2–4, with a sparse page between; the entries must be placed in the body (pages 5+).
+        let mut pages = vec![
+            page(1, &["A Book"]),
+            page(2, &["Contents", "1: Alpha", "1.1: One", "1.2: Two", "1.3: Three"]),
+            page(3, &["(continued)"]),
+            page(4, &["2: Beta", "2.1: Four", "2.2: Five", "2.3: Six"]),
+        ];
+        for (i, t) in ["1: Alpha", "1.1: One", "1.2: Two", "1.3: Three", "2: Beta", "2.1: Four", "2.2: Five", "2.3: Six"].iter().enumerate() {
+            pages.push(page(5 + i, &[t, "body text"]));
+        }
+        let o = outline_from_toc(&pages, &[]);
+        let got: Vec<(&str, i32)> = o.iter().map(|t| (t.title.as_str(), t.page_index)).collect();
+        assert_eq!(got.len(), 8);
+        assert!(got.iter().all(|(_, p)| *p >= 4), "{got:?}");
+        assert_eq!(got[4], ("2: Beta", 8));
     }
 
     #[test]
